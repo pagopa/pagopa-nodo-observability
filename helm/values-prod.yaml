@@ -82,6 +82,7 @@ microservice-chart:
         metricType: Utilization
         metadata:
           value: "75"
+  critical: false
   canaryDelivery:
     create: false
     deployment:
