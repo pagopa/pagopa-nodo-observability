@@ -298,14 +298,8 @@ export class CreditorDetailComponent implements OnInit {
     const current = this.snapshot();
     const changes = event.changes;
     if (!current || !changes || event.projectionRevision <= this.revision) return;
-    if (event.projectionRevision !== this.revision + 1) {
-      this.pending.push(event);
-      if (!this.resyncing) {
-        this.resyncing = true;
-        this.loadSnapshot();
-      }
-      return;
-    }
+    // The aggregate revision is global and the stream only carries the deltas of this scope: revisions are
+    // monotonic but not contiguous. A jump is normal; missed deltas are signalled by `resync-required`.
     const psp = this.adjustMatrix(current.matrices.psp, changes.matrices.psp);
     const canale = this.adjustMatrix(current.matrices.canale, changes.matrices.canale);
     const recipient = this.adjustMatrix(current.matrices.recipient, changes.matrices.recipient ?? []);

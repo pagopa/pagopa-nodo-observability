@@ -171,6 +171,10 @@ dal dettaglio. Un cambio filtro invalida i cursori precedenti.
 2. Leggere lo snapshot e la sua revisione; scartare i delta gia' inclusi.
 3. Applicare revisioni successive una sola volta, senza polling e senza GET per ciascun evento.
 4. Su salto di revisione, accorpare le richieste concorrenti e riallineare una sola volta la coppia interessata.
+   Fanno eccezione le viste aggregate (panoramica, ente creditore): la revisione è globale e lo stream
+   riceve solo i delta del proprio scope, quindi le revisioni sono crescenti ma non contigue. Il client
+   applica ogni delta con revisione maggiore dell'ultima e scarta gli altri; i delta persi sono segnalati
+   dal server con `resync-required` o `replay-expired`, che ricaricano lo snapshot.
 5. Su riconnessione, riprendere dal cursore SSE; se scaduto aprire prima una nuova sottoscrizione e accodare gli eventi, poi ricaricare solo coppia o pagina corrente e riconciliare come al caricamento iniziale.
 6. Chiudere stream e richieste quando cambiano route, filtri o identita'; svuotare token rivelati alla perdita di autorizzazione.
 

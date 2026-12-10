@@ -88,7 +88,7 @@ describe('CreditorDetailComponent station traffic', () => {
     fixture.destroy();
   });
 
-  it('queues events through initial and gap snapshots without overwriting newer revisions', async () => {
+  it('queues events through the initial snapshot and applies non-contiguous revisions without reloading it', async () => {
     const stream = new Subject<MessageEvent<string>>();
     const requests: Subject<Overview>[] = [];
     const api = {
@@ -138,13 +138,13 @@ describe('CreditorDetailComponent station traffic', () => {
     requests[0].next(snapshot);
     expect(fixture.componentInstance.snapshot()?.projectionRevision).toBe(2);
 
+    // The revision is global and the stream is scoped: a jump (2 -> 4 -> 90) is not a gap.
     emit(delta(4));
-    expect(api.creditor).toHaveBeenCalledTimes(2);
-    emit(delta(5));
-    requests[1].next({ ...snapshot, projectionRevision: 4 });
+    emit(delta(90));
+    emit(delta(90));
 
-    expect(api.creditor).toHaveBeenCalledTimes(2);
-    expect(fixture.componentInstance.snapshot()?.projectionRevision).toBe(5);
+    expect(api.creditor).toHaveBeenCalledTimes(1);
+    expect(fixture.componentInstance.snapshot()?.projectionRevision).toBe(90);
     expect(fixture.componentInstance.stationResultsChanged()).toBe(true);
     fixture.detectChanges();
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('pagina delle stazioni non si sposta automaticamente');

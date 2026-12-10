@@ -1156,7 +1156,7 @@ describe('OverviewComponent SSE establishment errors', () => {
 });
 
 describe('OverviewComponent snapshot reconciliation', () => {
-  it('buffers during snapshots, reconciles a gap without losing newer events, and skips GET on replay ready', async () => {
+  it('buffers during the initial snapshot, applies non-contiguous revisions without reloading it, and skips GET on replay ready', async () => {
     const stream = new Subject<MessageEvent<string>>();
     const requests: Subject<Overview>[] = [];
     const api = {
@@ -1194,14 +1194,17 @@ describe('OverviewComponent snapshot reconciliation', () => {
 
     emit({ type: 'ready', projectionRevision: 2 });
     expect(requests).toHaveLength(1);
+    // The revision is global and the stream is scoped: a jump (2 -> 4) is not a gap and costs no GET.
     emit(aggregateDelta(4, 4));
-    expect(requests).toHaveLength(2);
     emit(aggregateDelta(5, 1));
-    requests[1].next(snapshot(4, 50));
+    emit(aggregateDelta(130, 2));
+    // Already seen revisions are ignored.
+    emit(aggregateDelta(130, 9));
+    emit(aggregateDelta(3, 9));
 
-    expect(fixture.componentInstance.overview()?.projectionRevision).toBe(5);
-    expect(fixture.componentInstance.overview()?.counts.payments).toBe(51);
-    expect(requests).toHaveLength(2);
+    expect(fixture.componentInstance.overview()?.projectionRevision).toBe(130);
+    expect(fixture.componentInstance.overview()?.counts.payments).toBe(18);
+    expect(requests).toHaveLength(1);
     fixture.destroy();
   });
 });

@@ -484,14 +484,10 @@ export class OverviewComponent implements OnInit {
   private applyEvent(event: AggregateEvent): void {
     const current = this.overview();
     if (!current || !event.changes || event.projectionRevision <= this.revision) return;
-    if (event.projectionRevision !== this.revision + 1) {
-      this.pending.push(event);
-      if (!this.resyncing) {
-        this.resyncing = true;
-        this.loadSnapshot();
-      }
-      return;
-    }
+    // The aggregate revision is global and each stream only receives the deltas of its own scope, so
+    // revisions are monotonic but NOT contiguous: a jump is normal and must not trigger a snapshot reload
+    // (it would reload on every delta). Deltas the server could not deliver end the stream with
+    // `resync-required` / `replay-expired`, which are handled by `resync()`.
     const changes = event.changes;
     const values: Record<string, unknown> = {
       payments: current.counts.payments + (changes.counts['payments'] ?? 0),
