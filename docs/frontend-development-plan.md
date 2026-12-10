@@ -72,7 +72,7 @@ invariati.
 | Paginazione | Pulsanti simulati con toast. | Cursori opachi, pagina successiva e stack dei cursori precedenti; nessun totale sincrono. |
 | Grafici | Conteggi moltiplicati artificialmente, segmenti irrisolti ingranditi e barre non proporzionali. | Valori coerenti con le API; scala dichiarata e proporzioni reali; nessun fattore dimostrativo. |
 | Finestre | Dashboard 24h/7g/60g, dettaglio ente anche 14g; conteggi correnti e traffico sono mescolati. | Finestre condivise 1h/24h/7g/60g, default 1h; tutti i conteggi (stati, KPI, non risolti, traffico) seguono la finestra selezionata; le liste aperte dalla dashboard ereditano la stessa finestra. |
-| Durate | Il mockup mostra mediana e p95; il contratto iniziale esponeva media e numero di campioni. | REST espone media, mediana e p95 nearest-rank dai campioni reali. I delta mantengono `durations` additive compatibili e aggiungono la sostituzione completa `durationSnapshot`; mai sommare quantili. |
+| Durate | Il mockup mostra mediana e p95; il contratto iniziale esponeva media e numero di campioni. | REST espone media, mediana e p95 nearest-rank dai campioni reali. I delta mantengono `durations` additive compatibili e la sostituzione completa `durationSnapshot` e' opzionale (assente: si mantengono i quantili dello snapshot REST); mai sommare quantili. |
 | Aggregazioni | PSP e canale insieme nascondono i conteggi; altri incroci non sono definiti. | Risposta esplicita per combinazioni non supportate e passaggio alla lista tentativi, senza conteggi inventati. |
 | Stati | Filtri e stepper mostrano sottoinsiemi diversi; matrice abbrevia `PAYMENT_*`. | Catalogo tipizzato unico, valori completi accessibili e timeline legacy senza perdita di stati. |
 | Sicurezza | Ruolo modificabile nel browser, token inclusi nel sorgente, audit simulato da toast. | Mock solo locale; credenziali dimostrative separate. Backend reale responsabile di autorizzazione e audit effettivo. |
@@ -241,6 +241,13 @@ Il replay e' limitato a 100 eventi/cinque minuti; il cleanup retention
 invalida il replay precedente con 410. Le risorse scadute restituiscono 404:
 non esistono tombstone funzionali per distinguere pagamento mai visto e
 pagamento interamente eliminato.
+
+Il server puo' chiudere uno stream aggregato (overview, ente, stazione) quando
+i contatori hanno perso un cambiamento, invalidando il replay: il client emette
+`resync-required`, ricarica lo snapshot REST e si riconnette senza
+`Last-Event-ID`, con backoff esponenziale (1-30 s) se le chiusure si ripetono
+a breve distanza. `durationSnapshot` e' opzionale e il backend non lo invia
+piu': in sua assenza la UI mantiene i quantili dell'ultimo snapshot REST.
 
 ## Backlog eseguibile e dipendenze
 

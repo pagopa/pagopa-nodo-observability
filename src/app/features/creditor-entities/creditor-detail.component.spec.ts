@@ -150,4 +150,60 @@ describe('CreditorDetailComponent station traffic', () => {
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('pagina delle stazioni non si sposta automaticamente');
     fixture.destroy();
   });
+
+  it('keeps the snapshot quantiles without durationSnapshot and reloads the snapshot on a server resync', async () => {
+    const stream = new Subject<MessageEvent<string>>();
+    const durations: Overview['durations'] = [{
+      entity: 'attempt', fromState: 'PAYING', toState: 'PAID', timestampBasis: 'SOURCE_EVENT',
+      samples: 3, averageMs: 1000, medianMs: 900, p95Ms: 2000,
+    }];
+    const api = {
+      connect: vi.fn(() => stream),
+      creditor: vi.fn()
+        .mockReturnValueOnce(of({ ...snapshot, durations }))
+        .mockReturnValueOnce(of({ ...snapshot, projectionRevision: 9, counts: { payments: 40, attempts: 40 } })),
+      stations: vi.fn(() => of({ items: [], nextCursor: null, snapshotRevision: 1 })),
+    };
+    await TestBed.configureTestingModule({
+      imports: [CreditorDetailComponent],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        { provide: ActivatedRoute, useValue: {
+          paramMap: of(convertToParamMap({ paFiscalCode: '00000000001' })),
+          queryParamMap: of(convertToParamMap({ window: '1h' })),
+          snapshot: { queryParams: { window: '1h' } },
+        } },
+        { provide: ObservabilityApi, useValue: api },
+        { provide: SessionService, useValue: { token: signal('DEMO_VIEWER'), session: signal(null) } },
+        { provide: TimezoneService, useValue: { zone: () => 'UTC' } },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(CreditorDetailComponent);
+    fixture.detectChanges();
+    const emit = (value: unknown) => stream.next(new MessageEvent('message', { data: JSON.stringify(value) }));
+    emit({ type: 'ready', projectionRevision: 1 });
+    emit({
+      type: 'aggregate.delta',
+      projectionRevision: 2,
+      changes: {
+        counts: { payments: 1 },
+        logicalStates: [],
+        attemptStates: [],
+        traffic: [],
+        transitions: [],
+        matrices: { psp: [], canale: [], recipient: [] },
+        anomalies: { transitions: 0, payments: 0 },
+      },
+    });
+    expect(fixture.componentInstance.snapshot()?.counts.payments).toBe(2);
+    expect(fixture.componentInstance.snapshot()?.durations).toEqual(durations);
+
+    stream.next(new MessageEvent('resync-required'));
+    expect(api.creditor).toHaveBeenCalledTimes(2);
+    expect(api.connect).toHaveBeenCalledTimes(1);
+    expect(fixture.componentInstance.snapshot()?.projectionRevision).toBe(9);
+    expect(fixture.componentInstance.snapshot()?.counts.payments).toBe(40);
+    fixture.destroy();
+  });
 });

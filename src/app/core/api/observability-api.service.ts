@@ -52,6 +52,18 @@ export const STREAM_STALL_TIMEOUT_MS = 5_000;
  */
 export const STREAM_IDLE_TIMEOUT_MS = 90_000;
 
+/**
+ * The backend ends an aggregate stream (overview, creditor, station) when its counters missed a change and
+ * invalidates the replay: `connect()` emits `resync-required` and reconnects without `Last-Event-ID`, so the
+ * view must reload its REST snapshot. Repeated closes within {@link RESYNC_QUICK_CLOSE_MS} of opening back off
+ * exponentially up to {@link RESYNC_MAX_DELAY_MS}.
+ */
+export const RESYNC_BASE_DELAY_MS = 1_000;
+export const RESYNC_MAX_DELAY_MS = 30_000;
+export const RESYNC_QUICK_CLOSE_MS = 30_000;
+
+const AGGREGATE_SCOPES: ReadonlySet<EventScope['scope']> = new Set(['overview', 'creditor', 'station']);
+
 export class StreamHttpError extends Error {
   constructor(readonly status: number) {
     super(`Stream SSE non disponibile (${status}).`);
@@ -198,6 +210,8 @@ export class ObservabilityApi {
       let replayExpired = false;
       let suspended = false;
       let retryDelay = 500;
+      let resyncDelay = 0;
+      const aggregate = AGGREGATE_SCOPES.has(scope.scope);
       let stallTimer: ReturnType<typeof setTimeout> | undefined;
       const clearStall = (): void => {
         clearTimeout(stallTimer);
@@ -243,6 +257,7 @@ export class ObservabilityApi {
               return;
             }
             retryDelay = 500;
+            const openedAt = Date.now();
             if (replayExpired) {
               subscriber.next(new MessageEvent('replay-expired'));
               replayExpired = false;
@@ -301,6 +316,17 @@ export class ObservabilityApi {
             clearTimeout(idleTimer);
             await reader.cancel().catch(() => undefined);
             if (idleTimedOut && !activeController.signal.aborted) subscriber.next(new MessageEvent('connection-error'));
+            if (aggregate && !idleTimedOut && !activeController.signal.aborted) {
+              // A clean server close of an aggregate stream is a resync boundary: the replay is gone.
+              lastEventId = null;
+              seen.clear();
+              resyncDelay = Date.now() - openedAt < RESYNC_QUICK_CLOSE_MS
+                ? Math.min(Math.max(resyncDelay * 2, RESYNC_BASE_DELAY_MS), RESYNC_MAX_DELAY_MS)
+                : RESYNC_BASE_DELAY_MS;
+              subscriber.next(new MessageEvent('resync-required'));
+              await new Promise(resolve => setTimeout(resolve, resyncDelay));
+              continue;
+            }
           } catch {
             if (activeController.signal.aborted) return;
             subscriber.next(new MessageEvent('connection-error'));

@@ -4,7 +4,7 @@ import { signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { Catalog } from '../../models/domain';
-import { ObservabilityApi, STREAM_IDLE_TIMEOUT_MS, STREAM_STALL_TIMEOUT_MS, StreamHttpError } from './observability-api.service';
+import { ObservabilityApi, RESYNC_BASE_DELAY_MS, STREAM_IDLE_TIMEOUT_MS, STREAM_STALL_TIMEOUT_MS, StreamHttpError } from './observability-api.service';
 import { SessionService } from '../auth/session.service';
 import { RE_FIELDS } from '../../models/re-event';
 import { apiPath } from './testing/api-path';
@@ -426,6 +426,68 @@ describe('ObservabilityApi SSE establishment', () => {
 
       expect(fetch).toHaveBeenCalledTimes(2);
       expect(new Headers((fetch.mock.calls[1] as unknown as [string, RequestInit])[1].headers).get('Last-Event-ID')).toBe('event-1');
+      subscription.unsubscribe();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  const closingStream = (): Response => new Response(
+    new ReadableStream<Uint8Array>({
+      start: controller => {
+        controller.enqueue(new TextEncoder().encode('id: event-1\nevent: ready\ndata: {"type":"ready"}\n\n'));
+        controller.close();
+      },
+    }),
+    { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+  );
+  const lastEventIdOf = (fetch: ReturnType<typeof vi.fn>, call: number): string | null =>
+    new Headers((fetch.mock.calls[call] as unknown as [string, RequestInit])[1].headers).get('Last-Event-ID');
+
+  it('signals a resync and reconnects without cursor, backing off, when the server ends an aggregate stream', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetch = vi.fn(() => Promise.resolve(closingStream()));
+      vi.stubGlobal('fetch', fetch);
+      const api = TestBed.inject(ObservabilityApi);
+      const events: string[] = [];
+      const subscription = api.connect({ scope: 'overview' }).subscribe(event => events.push(event.type));
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events).toEqual(['ready', 'resync-required']);
+      expect(fetch).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(RESYNC_BASE_DELAY_MS);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(lastEventIdOf(fetch, 1)).toBeNull();
+      // The fresh stream reuses the event id, which must not be dropped as a duplicate.
+      expect(events).toEqual(['ready', 'resync-required', 'ready', 'resync-required']);
+
+      await vi.advanceTimersByTimeAsync(RESYNC_BASE_DELAY_MS);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(RESYNC_BASE_DELAY_MS);
+      expect(fetch).toHaveBeenCalledTimes(3);
+      subscription.unsubscribe();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps resuming a payment stream with Last-Event-ID after a server close', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetch = vi.fn(() => Promise.resolve(closingStream()));
+      vi.stubGlobal('fetch', fetch);
+      const api = TestBed.inject(ObservabilityApi);
+      const events: string[] = [];
+      const subscription = api.connect({ scope: 'payment', paFiscalCode: '00000000001', noticeNumber: '300000000000000001' })
+        .subscribe(event => events.push(event.type));
+
+      await vi.advanceTimersByTimeAsync(500);
+
+      expect(events).toEqual(['ready']);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(lastEventIdOf(fetch, 1)).toBe('event-1');
       subscription.unsubscribe();
     } finally {
       vi.useRealTimers();

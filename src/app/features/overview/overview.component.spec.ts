@@ -592,6 +592,23 @@ describe('OverviewComponent transition durations', () => {
     fixture.destroy();
   });
 
+  it('keeps the snapshot quantiles when a delta carries no durationSnapshot', async () => {
+    const data = snapshot(1, 10);
+    const row = {
+      entity: 'attempt', fromState: 'PAYING', toState: 'PAID', timestampBasis: 'SOURCE_EVENT',
+      samples: 10, averageMs: 41000, medianMs: 41000, p95Ms: 252000,
+    } as const;
+    data.durations = [row];
+    const fixture = await createFixture(data);
+    const changes: Partial<ReturnType<typeof aggregateDelta>['changes']> = { ...aggregateDelta(2, 1).changes };
+    delete changes.durationSnapshot;
+    stream.next(new MessageEvent('message', { data: JSON.stringify({ ...aggregateDelta(2, 1), changes }) }));
+    await fixture.whenStable();
+    expect(fixture.componentInstance.overview()?.counts.payments).toBe(11);
+    expect(fixture.componentInstance.overview()?.durations).toEqual([row]);
+    fixture.destroy();
+  });
+
 });
 
 describe('OverviewComponent unresolved matrix', () => {
@@ -1185,6 +1202,50 @@ describe('OverviewComponent snapshot reconciliation', () => {
     expect(fixture.componentInstance.overview()?.projectionRevision).toBe(5);
     expect(fixture.componentInstance.overview()?.counts.payments).toBe(51);
     expect(requests).toHaveLength(2);
+    fixture.destroy();
+  });
+});
+
+describe('OverviewComponent server resync', () => {
+  it('reloads the snapshot once when the server ends the aggregate stream', async () => {
+    const stream = new Subject<MessageEvent<string>>();
+    const api = {
+      nodeServices: vi.fn(() => of({ checkedAt: '2026-11-04T13:10:36.723Z', nodes: [] })),
+      connect: vi.fn(() => stream),
+      overview: vi.fn()
+        .mockReturnValueOnce(of(snapshot(1, 10)))
+        .mockReturnValueOnce(of(snapshot(7, 70))),
+      primitiveWarnings: vi.fn(() => of({ items: [], nextCursor: null })),
+      catalogWithServiceIdentifiers: vi.fn(() => of({ serviceIdentifiers: [] })),
+    };
+    await TestBed.configureTestingModule({
+      imports: [OverviewComponent],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        { provide: ActivatedRoute, useValue: { queryParamMap: of(convertToParamMap({ window: '1h' })) } },
+        { provide: ObservabilityApi, useValue: api },
+        { provide: SessionService, useValue: { token: signal('DEMO_VIEWER') } },
+        { provide: TimezoneService, useValue: { zone: () => 'UTC' } },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(OverviewComponent);
+    await fixture.whenStable();
+    stream.next(new MessageEvent('message', { data: JSON.stringify({ type: 'ready', projectionRevision: 1 }) }));
+    await fixture.whenStable();
+    expect(api.overview).toHaveBeenCalledTimes(1);
+
+    stream.next(new MessageEvent('resync-required'));
+    await fixture.whenStable();
+    expect(api.overview).toHaveBeenCalledTimes(2);
+    expect(fixture.componentInstance.overview()?.counts.payments).toBe(70);
+
+    stream.next(new MessageEvent('message', { data: JSON.stringify({ type: 'ready', projectionRevision: 7 }) }));
+    stream.next(new MessageEvent('message', { data: JSON.stringify(aggregateDelta(8, 1)) }));
+    await fixture.whenStable();
+    expect(api.overview).toHaveBeenCalledTimes(2);
+    expect(api.connect).toHaveBeenCalledTimes(1);
+    expect(fixture.componentInstance.overview()?.counts.payments).toBe(71);
     fixture.destroy();
   });
 });

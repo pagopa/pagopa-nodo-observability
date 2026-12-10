@@ -52,7 +52,8 @@ interface AggregateEvent {
       recipient?: { value: string | null; state: string; count: number }[];
     };
     anomalies: { transitions: number; payments: number };
-    durationSnapshot: Overview['durations'];
+    /** Optional: when absent the quantiles of the last REST snapshot are kept. */
+    durationSnapshot?: Overview['durations'];
   };
 }
 
@@ -413,6 +414,11 @@ export class OverviewComponent implements OnInit {
           this.resync();
           return;
         }
+        if (event.type === 'resync-required') {
+          this.connection.set('Stream chiuso dal server; riallineamento dello snapshot in corso');
+          this.resync();
+          return;
+        }
         if (event.type === 'stalled') {
           this.connection.set('Stream senza risposta; dati dallo snapshot');
           if (!this.snapshotInitialized && !this.snapshotAcquiring) this.loadSnapshot();
@@ -515,7 +521,7 @@ export class OverviewComponent implements OnInit {
         transitions: current.anomalies.transitions + changes.anomalies.transitions,
         payments: current.anomalies.payments + changes.anomalies.payments,
       },
-      durations: changes.durationSnapshot,
+      durations: changes.durationSnapshot ?? current.durations,
       freshness: event.freshness ?? current.freshness,
     };
     this.overview.set(next);
